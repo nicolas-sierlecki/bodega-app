@@ -383,6 +383,11 @@ table.xl{border-collapse:separate;border-spacing:0;min-width:860px;font-size:.87
       <input type="file" id="b-file" accept=".json,application/json" hidden>
       <p class="muted">Los datos se guardan en este celular. Guarda una copia cada semana en Drive o WhatsApp.</p>
     </div>
+    <div class="card">
+      <h2>Empezar de cero</h2>
+      <p class="muted">Borra productos, ventas, ingresos, trabajadores y el PIN de este celular. No se puede deshacer.</p>
+      <button class="btn sec" id="wipe" style="color:#d70015">Borrar todos los datos</button>
+    </div>
   </section>
 </main>
 
@@ -407,6 +412,14 @@ try{D=JSON.parse(localStorage.getItem(K))}catch(e){}
 if(!D||!D.prod)D={prod:{},ventas:[],compras:[]};
 D.tienda=D.tienda||'Mi Bodega';D.users=(D.users||[]).filter(u=>u!=='Dueño');D.pend=D.pend||[];D.ajustes=D.ajustes||[];
 D.compras=D.compras||[];D.ventas=D.ventas||[];Object.values(D.prod).forEach(p=>{p.u=p.u||'u';p.pk=p.pk||1});
+function wipeAll(){
+  openModal(`<h3>¿Borrar todos los datos?</h3><p>Se borran los productos, las ventas, los ingresos, los trabajadores y el PIN de este celular. La app queda como nueva. Esto no se puede deshacer.</p>
+    <label for="wp-t">Para confirmar, escribe BORRAR</label><input id="wp-t" class="bigin" autocomplete="off" autocapitalize="characters">
+    <div class="acts"><button class="btn sec" id="wp-x">Cancelar</button><button class="btn" id="wp-ok" style="background:#d70015">Borrar todo</button></div>`);
+  $('#wp-x').onclick=closeModal;
+  $('#wp-ok').onclick=()=>{if($('#wp-t').value.trim().toUpperCase()!=='BORRAR'){toast('Escribe BORRAR para confirmar');return}
+    try{localStorage.removeItem(K)}catch(e){}location.reload()};
+}
 const save=()=>{try{localStorage.setItem(K,JSON.stringify(D))}catch(e){toast('No se pudo guardar en el celular')}};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1313,6 +1326,7 @@ $('#x-all').onclick=()=>exportXLSX(true);
 
 /* ---------- respaldo ---------- */
 $('#b-save').onclick=()=>{const b=new Blob([JSON.stringify(D)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`Bodega_respaldo_${hoy()}.json`;document.body.appendChild(a);a.click();a.remove()};
+$('#wipe').onclick=wipeAll;
 $('#b-load').onclick=()=>$('#b-file').click();
 $('#b-file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{let x;try{x=JSON.parse(r.result)}catch(err){toast('Archivo no válido');return}
   if(!x||!x.prod||!x.ventas){toast('Ese archivo no es una copia de la bodega');return}
