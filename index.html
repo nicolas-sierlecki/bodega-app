@@ -77,7 +77,7 @@ button:active{transform:scale(.97);transition-duration:.1s}
 #cam{position:relative;background:#000;border-radius:18px;overflow:hidden;aspect-ratio:16/10;display:none;margin-bottom:10px;border:4px solid #000;transition:border-color .2s ease}
 #cam.on{display:block;animation:rise .3s var(--ease-out)}#cam.hit{border-color:#34c759}
 #cam video{width:100%;height:100%;object-fit:cover;display:block}
-#cam .aim{position:absolute;left:8%;right:8%;top:30%;height:40%;border:3px solid #ffffffc0;border-radius:14px;box-shadow:0 0 0 999px #0000004d}
+#cam .aim{position:absolute;left:6%;right:6%;top:24%;height:52%;border:3px solid #ffffffc0;border-radius:14px;box-shadow:0 0 0 999px #0000004d}
 #cam .aim::after{content:"";position:absolute;left:4%;right:4%;top:50%;height:2px;background:#ff453a;box-shadow:0 0 8px #ff453a}
 #cam .hint{position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:.875rem;font-weight:500;text-shadow:0 1px 3px #000}
 #cam .ctl{position:absolute;top:8px;right:8px;display:flex;gap:6px}
@@ -133,6 +133,8 @@ input.sm{width:96px;padding:9px;text-align:right;min-height:44px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chips button{border:0;background:var(--fill);border-radius:999px;min-height:44px;padding:8px 16px;font-weight:500;font-size:.9375rem}
 .chips button.on{background:var(--pri);color:#fff;font-weight:600}
+.chips button.off{opacity:.45;text-decoration:line-through}
+.qty button.max{opacity:.3}
 
 /* Hoja inferior: sube con la curva de iOS, baja más rápido y se puede arrastrar */
 .modal{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;z-index:10;visibility:hidden;pointer-events:none;transition:visibility 0s .3s}
@@ -376,7 +378,7 @@ table.xl{border-collapse:separate;border-spacing:0;min-width:860px;font-size:.87
   </section>
 </main>
 
-<div id="cam-park"><div id="cam"><video id="vid" playsinline muted></video><div class="aim"></div><div class="ctl"><button id="torch" style="display:none">Linterna</button><button id="cam-x">Apagar</button></div><div class="hint">Pon el código dentro del recuadro</div></div></div>
+<div id="cam-park"><div id="cam"><video id="vid" playsinline muted></video><div class="aim"></div><div class="ctl"><button id="torch" style="display:none">Linterna</button><button id="cam-x">Apagar</button></div><div class="hint">Pon el código o sus números dentro del recuadro</div></div></div>
 
 <nav id="nav">
   <button data-t="venta" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M6.3 7H20l-1.8 7.5H8z"/><path d="M3 4h2.2l2.3 10.5h10.7L20 7H6.3"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>Vender</button>
@@ -425,13 +427,125 @@ function confirmBox(msg,okTxt,onOk){
 }
 
 /* ---------- cámara / lector de códigos ---------- */
-const Cam={gen:0,stream:null,timer:null,reader:null,cb:null,last:'',lastT:0,torch:false,denied:false};
-function loadZX(){return new Promise((ok,ko)=>{if(window.ZXing)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
+const Cam={cand:'',candT:0,gen:0,stream:null,timer:null,cb:null,last:'',lastT:0,torch:false,denied:false,nat:null,wz:null,wzP:null,ocr:null,ocrP:null,ocrBusy:false,ocrLast:0,ocrPrev:'',busy:false,t0:0,n:0,cv:null};
+const LIB={wz:'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/iife/ponyfill.js',ocr:'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js'};
+/* solo los tipos que se usan en productos de bodega: los demás (ITF, Codabar, UPC-E…) dan lecturas fantasma sobre barras normales */
+const FMT=['ean_13','ean_8','upc_a','code_128'];
+const loadJS=src=>new Promise((ok,ko)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=ko;document.head.appendChild(e)});
+/* dígito de control EAN-13 / EAN-8 / UPC-A: descarta lecturas con un número equivocado */
+function eanOk(c){if(!/^\d+$/.test(c)||![8,12,13].includes(c.length))return false;const d=[...c].map(Number),chk=d.pop();let t=0;d.reverse().forEach((x,i)=>t+=x*(i%2?1:3));return(10-t%10)%10===chk}
+const codeOk=c=>/^\d+$/.test(c)&&[8,12,13].includes(c.length)?eanOk(c):c.length>=4;
+/* 036000291452 y 0036000291452 son el mismo código (UPC-A leído como EAN-13): se guarda siempre sin el 0 */
+const normCode=c=>{c=String(c).trim();return/^0\d{12}$/.test(c)&&eanOk(c)?c.slice(1):c};
+/* confiable a la primera: producto ya registrado y con dígito de control correcto */
+const strongCode=c=>/^\d+$/.test(c)&&[8,12,13].includes(c.length)&&eanOk(c)&&!!prodByCode(c);
+/* el mismo producto puede leerse con 12 dígitos (UPC) o con 13 y un cero delante (EAN) */
+function prodByCode(c){return D.prod[c]||(/^\d{12}$/.test(c)&&D.prod['0'+c])||(/^0\d{12}$/.test(c)&&D.prod[c.slice(1)])||null}
+/* recorta del video la zona del recuadro (el video se muestra recortado para llenar la caja) */
+function cropAim(v,fx,fw,fy,fh,outW,own){
+  const vw=v.videoWidth,vh=v.videoHeight,bw=v.clientWidth||vw,bh=v.clientHeight||vh,sc=Math.max(bw/vw,bh/vh);
+  const visW=bw/sc,visH=bh/sc,x0=(vw-visW)/2,y0=(vh-visH)/2,sx=x0+fx*visW,sy=y0+fy*visH,sw=fw*visW,sh=fh*visH;
+  const key=own?'cv2':'cv',c=Cam[key]||(Cam[key]=document.createElement('canvas')),k=Math.min(2.5,outW/sw);
+  c.width=Math.round(sw*k);c.height=Math.round(sh*k);
+  const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(v,sx,sy,sw,sh,0,0,c.width,c.height);return c;
+}
+const pickCode=r=>{let alt='';for(const x of r||[]){if(x.format&&!FMT.includes(x.format))continue;const c=normCode(x.rawValue||'');if(!c||!codeOk(c))continue;if(/^\d+$/.test(c))return c;alt=alt||c}return alt};
+async function natInit(){if(!('BarcodeDetector' in window))return null;try{const sup=await BarcodeDetector.getSupportedFormats(),f=FMT.filter(x=>sup.includes(x));return f.length?new BarcodeDetector({formats:f}):null}catch(e){return null}}
+function wzLoad(){return Cam.wzP||(Cam.wzP=loadJS(LIB.wz).then(()=>Cam.wz=new BarcodeDetectionAPI.BarcodeDetector({formats:FMT})).catch(e=>{Cam.wzP=null}))}
+function ocrLoad(){return Cam.ocrP||(Cam.ocrP=(async()=>{await loadJS(LIB.ocr);const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'6'});return Cam.ocr=w})().catch(e=>{Cam.ocrP=null;throw e}))}
+/* separa del recorte SOLO la fila de números impresos (quita barras, rayones y fondo) para que el lector de texto no se confunda.
+   Busca manchas con forma de dígito, de alto parecido y alineadas en una misma línea (aunque el producto esté algo inclinado). */
+function digitBand(c){
+  const W=c.width,H=c.height,px=c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,W,H).data,N=W*H;
+  const gr=new Uint8Array(N),hist=new Float64Array(256);
+  for(let i=0,j=0;i<N;i++,j+=4){const y=(px[j]*77+px[j+1]*150+px[j+2]*29)>>8;gr[i]=y;hist[y]++}
+  let sum=0;for(let t=0;t<256;t++)sum+=t*hist[t];
+  let wB=0,sB=0,best=0,thr=127;
+  for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=N-wB;if(!wF)break;sB+=t*hist[t];const d=sB/wB-(sum-sB)/wF,q=wB*wF*d*d;if(q>best){best=q;thr=t}}
+  const lab=new Int32Array(N),st=new Int32Array(N),comps=[];let nl=0;
+  for(let p0=0;p0<N;p0++){
+    if(gr[p0]>thr||lab[p0])continue;
+    nl++;let sp=0,x1=W,x2=0,y1=H,y2=0,cnt=0;st[sp++]=p0;lab[p0]=nl;
+    while(sp){const p=st[--sp],x=p%W,y=(p-x)/W;cnt++;if(x<x1)x1=x;if(x>x2)x2=x;if(y<y1)y1=y;if(y>y2)y2=y;
+      for(let dy=-1;dy<=1;dy++){const yy=y+dy;if(yy<0||yy>=H)continue;
+        for(let dx=-1;dx<=1;dx++){const xx=x+dx;if(xx<0||xx>=W)continue;const q=yy*W+xx;if(!lab[q]&&gr[q]<=thr){lab[q]=nl;st[sp++]=q}}}}
+    const w=x2-x1+1,h=y2-y1+1;
+    if(h>=8&&h<=H*.4)comps.push({i:nl,x:x1,y:y1,w,h,xc:x1+w/2,yc:y1+h/2,fill:cnt/(w*h)});
+  }
+  const dig=comps.filter(k=>k.w/k.h>=.18&&k.w/k.h<=.95&&k.fill<.8).slice(0,500);
+  let line=[],bs=null,bsl=0;
+  for(const s of dig)for(const sl of[-.1,-.07,-.04,-.02,0,.02,.04,.07,.1]){
+    const m=dig.filter(k=>Math.abs(k.h-s.h)<=.28*s.h&&Math.abs(k.yc-s.yc-sl*(k.xc-s.xc))<=.3*s.h);
+    if(m.length>line.length){line=m;bs=s;bsl=sl}}
+  if(line.length<7)return null;
+  const hs=line.map(k=>k.h).sort((a,b)=>a-b),hm=hs[hs.length>>1],ids=new Set(line.map(k=>k.i));
+  for(const k of comps)if(!ids.has(k.i)&&k.fill<.8&&Math.abs(k.h-hm)<=.35*hm&&k.w<=6*hm&&Math.abs(k.yc-bs.yc-bsl*(k.xc-bs.xc))<=.35*hm){line.push(k);ids.add(k.i)}
+  let x1=W,x2=0,y1=H,y2=0;for(const k of line){x1=Math.min(x1,k.x);x2=Math.max(x2,k.x+k.w);y1=Math.min(y1,k.y);y2=Math.max(y2,k.y+k.h)}
+  const pad=Math.round(hm*.6),bw=x2-x1+2*pad,bh=y2-y1+2*pad;
+  const t=Cam.cv3||(Cam.cv3=document.createElement('canvas'));t.width=bw;t.height=bh;
+  const tg=t.getContext('2d'),im=tg.createImageData(bw,bh),o=im.data;o.fill(255);
+  /* se conservan los grises del número (bordes suaves = mejor lectura); todo lo oscuro que no sea de la fila se borra */
+  let fs=0,fn=0,bs2=0,bn=0;
+  for(let y=y1;y<y2;y++)for(let x=x1;x<x2;x++){const p=y*W+x;if(ids.has(lab[p])){fs+=gr[p];fn++}else if(gr[p]>thr){bs2+=gr[p];bn++}}
+  const fg=fn?fs/fn:0,bg=bn?bs2/bn:255,rg=Math.max(20,bg-fg);
+  for(let y=Math.max(0,y1-1);y<Math.min(H,y2+1);y++)for(let x=Math.max(0,x1-1);x<Math.min(W,x2+1);x++){const p=y*W+x,q=((y-y1+pad)*bw+x-x1+pad)*4;
+    let v=255;
+    if(ids.has(lab[p]))v=Math.max(0,Math.min(255,(gr[p]-fg)/rg*255*.9));
+    else if(gr[p]>thr){/* borde suave de un dígito: solo si toca a la fila */
+      let near=false;for(let dy=-1;dy<=1&&!near;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy>=0&&yy<H&&xx>=0&&xx<W&&ids.has(lab[yy*W+xx])){near=true;break}}
+      if(near)v=Math.max(0,Math.min(255,(gr[p]-fg)/rg*255))}
+    o[q]=o[q+1]=o[q+2]=v}
+  tg.putImageData(im,0,0);
+  const k=46/hm,out=Cam.cv4||(Cam.cv4=document.createElement('canvas'));out.width=Math.max(1,Math.round(bw*k));out.height=Math.max(1,Math.round(bh*k));
+  const og=out.getContext('2d');og.fillStyle='#fff';og.fillRect(0,0,out.width,out.height);og.imageSmoothingQuality='high';og.drawImage(t,0,0,out.width,out.height);
+  return out;
+}
+/* busca en el texto leído un código válido: primero uno ya registrado, luego 13/12/8 dígitos con dígito de control correcto */
+function codeFromText(txt){
+  const lines=String(txt).split(/\n/).map(l=>l.replace(/\D/g,'')).filter(l=>l.length>=8);
+  const all=lines.concat(lines.length>1?[lines.join('')]:[]);
+  for(const l of all)for(const p of Object.values(D.prod))if(!p.sc&&/^\d{8,}$/.test(p.c)&&(l.includes(p.c)||(p.c.length===12&&l.includes('0'+p.c))))return p.c;
+  for(const l of all){if([13,12,8].includes(l.length)&&eanOk(l))return l;
+    if(l.length>13&&l.length<=15){
+      /* un resto de barra junto a los números se lee como un "1" de más: probar quitándolo */
+      if(l.length===14)for(let i=0;i<14;i++)if(l[i]==='1'){const w=l.slice(0,i)+l.slice(i+1);if(eanOk(w))return w}
+      for(let i=0;i+13<=l.length;i++){const w=l.slice(i,i+13);if(eanOk(w))return w}}}
+  return'';
+}
+async function ocrTry(v,g){
+  Cam.ocrBusy=true;
+  try{const w=await ocrLoad();if(g!==Cam.gen||camPaused())return;
+    const c=cropAim(v,.03,.94,.2,.62,1150,true),b=digitBand(c),{data}=await w.recognize(b||c);if(g!==Cam.gen||camPaused())return;
+    const code=codeFromText(data.text);
+    if(code&&(prodByCode(code)||code===Cam.ocrPrev)){Cam.ocrPrev='';hit(code)}else Cam.ocrPrev=code;
+  }catch(e){}finally{Cam.ocrLast=performance.now();Cam.ocrBusy=false}
+}
+async function scanTick(v,g){
+  if(Cam.busy||g!==Cam.gen||!Cam.stream||camPaused()||v.readyState<2||!v.videoWidth)return;
+  Cam.busy=true;
+  try{
+    const idle=performance.now()-Cam.t0;let code='';
+    if(Cam.nat)code=pickCode(await Cam.nat.detect(Cam.n++%2?cropAim(v,.04,.92,.22,.56,1400):v));
+    if(!code&&Cam.wz)code=pickCode(await Cam.wz.detect(cropAim(v,.04,.92,.22,.56,1400)));
+    if(g!==Cam.gen)return;
+    if(code){
+      /* un código nuevo o sin dígito de control solo se acepta si sale igual dos veces seguidas */
+      const now=performance.now();
+      if(strongCode(code)||(code===Cam.cand&&now-Cam.candT<1500)){Cam.cand='';hit(code)}
+      else{Cam.cand=code;Cam.candT=now}
+    }
+    else{
+      if(!Cam.wz&&(!Cam.nat||idle>2500))wzLoad();
+      if(idle>2800){$('#cam .hint').textContent='Leyendo también los números… acerca o aleja un poco';
+        if(!Cam.ocrBusy&&performance.now()-Cam.ocrLast>600)ocrTry(v,g)}
+    }
+  }catch(e){}finally{Cam.busy=false}
+}
 const camPaused=()=>modalOpen&&!$('#m').contains($('#cam'));
 function hit(c){
-  c=String(c).trim();if(!c)return;
+  c=normCode(c);if(!c)return;
   const now=Date.now();if(c===Cam.last&&now-Cam.lastT<1800)return;
-  Cam.last=c;Cam.lastT=now;beep();if(navigator.vibrate)navigator.vibrate(60);
+  Cam.last=c;Cam.lastT=now;Cam.t0=performance.now();Cam.ocrPrev='';$('#cam .hint').textContent='Pon el código o sus números dentro del recuadro';beep();if(navigator.vibrate)navigator.vibrate(60);
   const b=$('#cam');b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),350);
   if(Cam.cb)Cam.cb(c);
 }
@@ -439,21 +553,18 @@ async function camStart(slot,cb,quiet){
   camStop();Cam.cb=cb;Cam.last='';const g=++Cam.gen;
   const box=$('#cam'),v=$('#vid');$(slot).appendChild(box);box.classList.add('on');
   try{
-    if('BarcodeDetector' in window){
-      const fm=await BarcodeDetector.getSupportedFormats();
-      const det=new BarcodeDetector({formats:fm.length?fm:['ean_13','ean_8','upc_a','upc_e','code_128']});
-      const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
-      if(g!==Cam.gen){st.getTracks().forEach(t=>t.stop());return false}
-      Cam.stream=st;
-      v.srcObject=Cam.stream;await v.play().catch(()=>{});
-      Cam.timer=setInterval(async()=>{if(!Cam.stream||camPaused()||v.readyState<2)return;try{const r=await det.detect(v);if(r.length)hit(r[0].rawValue)}catch(e){}},200);
-    }else{
-      await loadZX();
-      Cam.reader=new ZXing.BrowserMultiFormatReader();
-      await Cam.reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'}}},v,res=>{if(res&&!camPaused())hit(res.getText())});
-      if(g!==Cam.gen){try{Cam.reader&&Cam.reader.reset()}catch(e){}return false}
-      Cam.stream=v.srcObject;
-    }
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    if(g!==Cam.gen){st.getTracks().forEach(t=>t.stop());return false}
+    Cam.stream=st;v.srcObject=st;await v.play().catch(()=>{});
+    /* enfoque continuo y un poco de zoom: así el código se lee sin pegar el celular (de cerca la cámara no enfoca) */
+    const tr0=st.getVideoTracks()[0],cp=tr0.getCapabilities?tr0.getCapabilities():{},adv={};
+    if(cp.focusMode&&cp.focusMode.includes('continuous'))adv.focusMode='continuous';
+    if(cp.zoom&&cp.zoom.max>=1.5)adv.zoom=Math.min(2,cp.zoom.max);
+    if(Object.keys(adv).length)tr0.applyConstraints({advanced:[adv]}).catch(()=>{});
+    Cam.nat=await natInit();if(g!==Cam.gen)return false;
+    if(!Cam.nat)wzLoad();
+    Cam.t0=performance.now();Cam.ocrPrev='';Cam.busy=false;$('#cam .hint').textContent='Pon el código o sus números dentro del recuadro';
+    Cam.timer=setInterval(()=>scanTick(v,g),150);
   }catch(e){
     camStop();
     Cam.denied=true;
@@ -466,8 +577,7 @@ async function camStart(slot,cb,quiet){
   syncCamBtns();return true;
 }
 function camStop(){
-  Cam.gen++;clearInterval(Cam.timer);Cam.timer=null;
-  if(Cam.reader){try{Cam.reader.reset()}catch(e){}Cam.reader=null}
+  Cam.gen++;clearInterval(Cam.timer);Cam.timer=null;Cam.busy=false;
   if(Cam.stream){Cam.stream.getTracks().forEach(t=>t.stop());Cam.stream=null}
   $('#vid').srcObject=null;Cam.torch=false;
   const box=$('#cam');box.classList.remove('on');$('#cam-park').appendChild(box);
@@ -557,12 +667,12 @@ $('#pin-chg').onclick=()=>pinSet(false);
 const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
 function findProducts(q){q=norm(q);return Object.values(D.prod).filter(p=>norm(p.n).includes(q)||p.c.toLowerCase().includes(q)).sort((a,b)=>a.n.localeCompare(b.n))}
 function addTo(mode,p,q){mode==='venta'?addCart(p,q):addBuy(p,q)}
-function chooseQty(p,mode){if(p.u==='kg')qtyModal(p,mode);else addTo(mode,p,1)}
+function chooseQty(p,mode){if(mode==='venta'&&libre(p)<=0){toast(sinStockMsg(p),2600);return}if(p.u==='kg')qtyModal(p,mode);else addTo(mode,p,1)}
 function handleCode(code,mode){
   code=String(code).trim();if(!code)return;
-  const p=D.prod[code];
+  const p=prodByCode(code);
   if(p){chooseQty(p,mode);return}
-  if(/^[0-9]{4,}$/.test(code)){unknownCode(code,mode);return}
+  if(code.length>=4){unknownCode(code,mode);return}
   const m=findProducts(code);
   if(m.length===1){chooseQty(m[0],mode);return}
   if(m.length>1){pickProduct(m,mode);return}
@@ -571,7 +681,7 @@ function handleCode(code,mode){
 function searchModal(mode){
   openModal(`<h3>Buscar producto</h3><input id="sq" class="bigin" placeholder="Nombre o código" autocomplete="off"><div class="pick" id="sq-r" style="margin-top:10px"></div><div class="acts"><button class="btn sec" id="sq-x">Cerrar</button></div>`);
   const draw=()=>{const q=$('#sq').value.trim();const l=q?findProducts(q):Object.values(D.prod).sort((a,b)=>a.n.localeCompare(b.n));
-    $('#sq-r').innerHTML=l.slice(0,40).map(p=>`<button data-c="${esc(p.c)}"><b>${esc(p.n)}</b><br><span class="muted">${S(p.pv)}${p.u==='kg'?' el kilo':''} · stock ${Q(p.st,p.u)}</span></button>`).join('')||'<p class="muted">Sin resultados</p>'};
+    $('#sq-r').innerHTML=l.slice(0,40).map(p=>`<button data-c="${esc(p.c)}"><b>${esc(p.n)}</b><br><span class="muted">${S(p.pv)}${p.u==='kg'?' el kilo':''} · ${p.st<=0?'<span class="low">agotado</span>':'stock '+Q(p.st,p.u)}</span></button>`).join('')||'<p class="muted">Sin resultados</p>'};
   $('#sq').oninput=draw;draw();setTimeout(()=>$('#sq')?.focus(),60);
   $('#sq-x').onclick=closeModal;
   $('#sq-r').onclick=e=>{const b=e.target.closest('button[data-c]');if(!b)return;const p=D.prod[b.dataset.c];closeModal();chooseQty(p,mode)};
@@ -579,7 +689,7 @@ function searchModal(mode){
 function unknownCode(code,mode){
   if(!D.pend.includes(code)){D.pend.push(code);save()}
   if(admin){
-    openModal(`<h3>Código nuevo</h3><div class="code bad">${esc(code)}</div><p>Este código todavía no está registrado. ¿Lo registramos ahora?</p>
+    openModal(`<h3>Código nuevo</h3><div class="code bad">${esc(code)}</div><p>Este código todavía no está registrado. Compara el número con la etiqueta del producto. ¿Lo registramos ahora?</p>
       <div class="acts"><button class="btn sec" id="uc-x">Ahora no</button><button class="btn" id="uc-ok">Registrar producto</button></div>`);
     $('#uc-x').onclick=closeModal;$('#uc-ok').onclick=()=>wizard({c:code,lock:true,then:mode});return;
   }
@@ -597,19 +707,20 @@ function pickProduct(list,mode){
   document.querySelectorAll('.pick button').forEach(b=>b.onclick=()=>{closeModal();chooseQty(D.prod[b.dataset.c],mode)});
 }
 function qtyModal(p,mode){
-  openModal(`<h3>${esc(p.n)}</h3><p class="muted">${S(p.pv)} el kilo</p>
+  const tope=mode==='venta'?libre(p):Infinity;
+  openModal(`<h3>${esc(p.n)}</h3><p class="muted">${S(p.pv)} el kilo${mode==='venta'?` · quedan ${Q(tope,'kg')}`:''}</p>
     <label for="qk">¿Cuántos kilos?</label><input id="qk" class="bigin" type="number" inputmode="decimal" step="0.05" placeholder="0.000">
     <div class="grid4">${[.25,.5,1,2].map(x=>`<button data-k="${x}">${x===.25?'¼ kg':x===.5?'½ kg':x+' kg'}</button>`).join('')}</div>
     <div ${mode==='venta'?'':'hidden'}><label for="qs">…o por monto (S/)</label><input id="qs" class="bigin" type="number" inputmode="decimal" step="0.5" placeholder="Ej. 5"></div>
     <p class="muted" id="q-info">&nbsp;</p>
     <div class="acts"><button class="btn sec" id="q-x">Cancelar</button><button class="btn" id="q-ok">Agregar</button></div>`);
-  const info=()=>{const k=+$('#qk').value;$('#q-info').textContent=k>0?`${r3(k)} kg = ${S(k*p.pv)}`:' '};
+  const info=()=>{const k=+$('#qk').value,el=$('#q-info');el.textContent=k>tope?`Solo quedan ${Q(tope,'kg')} en stock`:k>0?`${r3(k)} kg = ${S(k*p.pv)}`:'\u00a0';el.classList.toggle('low',k>tope)};
   $('#qk').oninput=()=>{$('#qs').value='';info()};
   $('#qs').oninput=()=>{const s=+$('#qs').value;$('#qk').value=s>0?r3(s/p.pv):'';info()};
   document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{$('#qk').value=b.dataset.k;$('#qs').value='';info()});
   setTimeout(()=>$('#qk')?.focus(),60);
   $('#q-x').onclick=closeModal;
-  $('#q-ok').onclick=()=>{const k=r3($('#qk').value);if(!(k>0)){toast('Pon los kilos');return}closeModal();addTo(mode,p,k)};
+  $('#q-ok').onclick=()=>{const k=r3($('#qk').value);if(!(k>0)){toast('Pon los kilos');return}if(k>tope){toast(`Solo quedan ${Q(tope,'kg')} de ${p.n}`,2600);return}closeModal();addTo(mode,p,k)};
 }
 
 /* ---------- interpretar lista: dictado o texto ---------- */
@@ -703,7 +814,7 @@ function listaModal(mode,auto){
   let res=[];
   const opts=()=>Object.values(D.prod).sort((a,b)=>a.n.localeCompare(b.n)).map(p=>`<option value="${esc(p.c)}">${esc(p.n)}</option>`).join('');
   const draw=()=>{
-    $('#vz-r').innerHTML=res.map((r,k)=>r.p?`<div class="it"><div class="nm"><b>${esc(r.p.n)}</b><small>“${esc(r.txt)}”</small></div><div class="num">${qtyTxt(r,r.p)}${venta?`<br><b>${S(qtyFor(r,r.p)*r.p.pv)}</b>`:''}</div><button class="btn sec x" data-rx="${k}" aria-label="Quitar">${IC.x}</button></div>`
+    $('#vz-r').innerHTML=res.map((r,k)=>r.p?`<div class="it"><div class="nm"><b>${esc(r.p.n)}</b><small>“${esc(r.txt)}”</small></div><div class="num">${qtyTxt(r,r.p)}${venta?`<br><b>${S(Math.min(qtyFor(r,r.p),libre(r.p))*r.p.pv)}</b>${qtyFor(r,r.p)>libre(r.p)?`<br><span class="low" style="font-size:.8125rem">${libre(r.p)>0?'solo hay '+Q(libre(r.p),r.p.u):'agotado'}</span>`:''}`:''}</div><button class="btn sec x" data-rx="${k}" aria-label="Quitar">${IC.x}</button></div>`
       :`<div class="ask"><div class="top">${IC.warn}<b>${r.none?`No encontré “${esc(r.txt)}”`:esc(r.ask)}</b><button class="btn sec x" data-rx="${k}" aria-label="Quitar">${IC.x}</button></div>
         ${r.none?'':`<small class="muted">dijiste: “${esc(r.txt)}”</small><div class="chips">${r.opts.map(p=>`<button data-k="${k}" data-c="${esc(p.c)}">${esc(p.n)}</button>`).join('')}</div>`}
         <select data-k="${k}" style="margin-top:8px"><option value="">Otro producto…</option>${opts()}</select></div>`).join('');
@@ -718,8 +829,9 @@ function listaModal(mode,auto){
   $('#vz-r').onchange=e=>{const sel=e.target.closest('select[data-k]');if(sel&&sel.value){res[sel.dataset.k].p=D.prod[sel.value];draw()}};
   $('#vz-x').onclick=closeModal;
   $('#vz-ok').onclick=()=>{const ok=res.filter(r=>r.p);closeModal();
-    ok.forEach(r=>venta?addCart(r.p,qtyFor(r,r.p),true):addBuy(r.p,qtyFor(r,r.p),true));
-    venta?renderVenta():renderCompra();toast(ok.map(r=>qtyTxt(r,r.p)+' '+r.p.n).join(', ')+' agregado',3500)};
+    if(!venta){ok.forEach(r=>addBuy(r.p,qtyFor(r,r.p),true));renderCompra();toast(ok.map(r=>qtyTxt(r,r.p)+' '+r.p.n).join(', ')+' agregado',3500);return}
+    const si=[],no=[];ok.forEach(r=>{const want=qtyFor(r,r.p),got=addCart(r.p,want,true);if(got>0)si.push(Q(got,r.p.u)+' '+r.p.n);if(got<want)no.push(sinStockMsg(r.p))});
+    renderVenta();toast((si.length?si.join(', ')+' agregado. ':'')+no.join('. '),no.length?5000:3500)};
   const start=()=>{
     if(!SR){toast('Este navegador no permite dictado aquí. Escribe la lista o usa el micrófono del teclado.',4500);$('#vz-t').focus();return}
     stopVoz();rec=new SR();rec.lang='es-PE';rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;
@@ -842,20 +954,28 @@ function productForm(p){
 }
 
 /* ---------- VENDER ---------- */
+/* cuánto más se puede vender de un producto: stock menos lo que ya está en la venta actual */
+const enCarro=c=>{const x=cart.find(i=>i.c===c&&!i.manual);return x?x.q:0};
+const libre=p=>r3(Math.max(0,p.st-enCarro(p.c)));
+const sinStockMsg=p=>p.st<=0?`${p.n} está agotado`:`Solo hay ${Q(p.st,p.u)} de ${p.n} en stock`;
+/* devuelve la cantidad realmente agregada (0 si no queda stock) */
 function addCart(p,q,silent){
   q=q||1;
+  const can=libre(p);
+  if(can<=0){if(!silent)toast(sinStockMsg(p),2600);return 0}
+  const capped=q>can;if(capped)q=can;
   const x=cart.find(i=>i.c===p.c&&!i.manual);
   if(x)x.q=r3(x.q+q);else cart.push({c:p.c,n:p.n,q,pv:p.pv,pc:p.pc||0,u:p.u});
-  if(!silent)toast(p.st-(x?x.q:q)<0?`Ojo: ${p.n} figura sin stock`:`+${Q(q,p.u)} ${p.n}`,1400);
-  renderVenta();
+  if(!silent)toast(capped?`${sinStockMsg(p)}. Se agregó ${Q(q,p.u)}`:`+${Q(q,p.u)} ${p.n}`,capped?3000:1400);
+  renderVenta();return q;
 }
 const cartTotal=()=>r2(cart.reduce((s,i)=>s+i.q*i.pv,0));
 function renderVenta(){
   const sc=Object.values(D.prod).filter(p=>p.sc).sort((a,b)=>a.n.localeCompare(b.n));
-  $('#v-chips').innerHTML=sc.map(p=>`<button data-c="${esc(p.c)}">${esc(p.n)}</button>`).join('');
-  $('#v-cart').innerHTML=cart.length?cart.map((i,k)=>`<div class="ci"><div class="a"><b>${esc(i.n)}</b><small>${S(i.pv)}${i.u==='kg'?' el kilo':' c/u'}</small></div>
+  $('#v-chips').innerHTML=sc.map(p=>`<button data-c="${esc(p.c)}" class="${libre(p)<=0?'off':''}">${esc(p.n)}</button>`).join('');
+  $('#v-cart').innerHTML=cart.length?cart.map((i,k)=>`<div class="ci"><div class="a"><b>${esc(i.n)}</b><small>${S(i.pv)}${i.u==='kg'?' el kilo':' c/u'}${D.prod[i.c]&&!i.manual&&i.q>=D.prod[i.c].st?' · <span class="warn">máximo en stock</span>':''}</small></div>
     <div class="b">${i.u==='kg'?`<label class="kg"><input class="sm" type="number" inputmode="decimal" step="0.05" data-kq="${k}" value="${i.q}" aria-label="Kilos"> kg</label>`
-    :`<div class="qty"><button data-k="${k}" data-d="-1" aria-label="Menos">−</button><span>${i.q}</span><button data-k="${k}" data-d="1" aria-label="Más">+</button></div>`}
+    :`<div class="qty"><button data-k="${k}" data-d="-1" aria-label="Menos">−</button><span>${i.q}</span><button data-k="${k}" data-d="1" aria-label="Más" ${D.prod[i.c]&&!i.manual&&i.q>=D.prod[i.c].st?'class="max"':''}>+</button></div>`}
     <span class="num">${S(i.q*i.pv)}</span><button class="btn sec x" data-rm="${k}" aria-label="Quitar">${IC.x}</button></div></div>`).join(''):'<div class="empty">Escanea un producto o usa Dictar</div>';
   const t=cartTotal(),vt=$('#v-tot');if(vt.textContent!==S(t)){vt.textContent=S(t);vt.classList.add('chg');void vt.offsetWidth;vt.classList.remove('chg')}
   $('#v-pay').innerHTML=PAYV.map(m=>`<button data-m="${m}" class="${m===pay?'on':''}">${m}</button>`).join('');
@@ -867,8 +987,12 @@ function renderVenta(){
 $('#v-chips').addEventListener('click',e=>{const b=e.target.closest('button[data-c]');if(b)chooseQty(D.prod[b.dataset.c],'venta')});
 $('#v-cart').addEventListener('click',e=>{
   const r=e.target.closest('button[data-rm]');if(r){cart.splice(r.dataset.rm,1);renderVenta();return}
-  const b=e.target.closest('button[data-k]');if(!b)return;const i=cart[b.dataset.k];i.q+=+b.dataset.d;if(i.q<=0)cart.splice(b.dataset.k,1);renderVenta()});
-$('#v-cart').addEventListener('change',e=>{const k=e.target.dataset.kq;if(k==null)return;const q=r3(e.target.value);if(q>0)cart[k].q=q;else cart.splice(k,1);renderVenta()});
+  const b=e.target.closest('button[data-k]');if(!b)return;const i=cart[b.dataset.k],d=+b.dataset.d,p=D.prod[i.c];
+  if(d>0&&p&&!i.manual&&i.q+d>p.st){toast(sinStockMsg(p),2600);return}
+  i.q+=d;if(i.q<=0)cart.splice(b.dataset.k,1);renderVenta()});
+$('#v-cart').addEventListener('change',e=>{const k=e.target.dataset.kq;if(k==null)return;let q=r3(e.target.value);const i=cart[k],p=D.prod[i.c];
+  if(p&&!i.manual&&q>p.st){q=r3(p.st);toast(sinStockMsg(p),2600)}
+  if(q>0)i.q=q;else cart.splice(k,1);renderVenta()});
 $('#v-pay').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;pay=b.dataset.m;renderVenta()});
 $('#v-rec').addEventListener('input',()=>{const t=cartTotal(),r=+$('#v-rec').value||0;$('#v-vuelto').textContent=S(r>t?r-t:0)});
 $('#v-voz').onclick=()=>listaModal('venta');
@@ -877,6 +1001,8 @@ $('#v-bus').onclick=()=>searchModal('venta');
 $('#v-ok').onclick=()=>{
   if(!cart.length)return;
   if(!admin&&!D.user&&D.users.length){$('#who').click();toast('Elige quién atiende');return}
+  const falta=cart.find(i=>D.prod[i.c]&&!i.manual&&i.q>D.prod[i.c].st);
+  if(falta){toast(sinStockMsg(D.prod[falta.c])+'. Corrige la cantidad.',3500);return}
   const t=cartTotal(),rec=+$('#v-rec').value||0;
   if(pay==='Efectivo'&&rec&&rec<t){toast('El monto que paga es menor al total');return}
   D.ventas.push({id:uid(),f:hoy(),t:hora(),u:admin?(D.user?D.user+' (admin)':'Administración'):(D.user||'Vendedor'),metodo:pay,total:t,items:cart.map(i=>({...i}))});
@@ -1081,7 +1207,7 @@ $('#diag').onclick=async()=>{
   const L=[];const ok=(b,t,f)=>L.push(`<li>${b?IC.ok:IC.no} ${esc(t)}${!b&&f?`<br><span class="muted">${esc(f)}</span>`:''}</li>`);
   ok(!enApp(),'Navegador normal (no dentro de WhatsApp/Instagram)','Abre el link en Chrome o Safari.');
   ok(window.isSecureContext,'Página segura (https)','Abre la app desde su link https, no como archivo.');
-  ok('BarcodeDetector' in window,'Lector de códigos del navegador','No es grave: se usa un lector alternativo si hay internet.');
+  ok('BarcodeDetector' in window,'Lector de códigos del navegador','No es grave: se descarga un lector propio la primera vez (necesita internet).');
   ok(!!(window.SpeechRecognition||window.webkitSpeechRecognition),'Dictado por voz disponible','Usa Chrome en Android, o el micrófono del teclado.');
   openModal(`<h3>Revisando…</h3><ul class="diag" id="dg"></ul>`);$('#dg').innerHTML=L.join('');
   camStop();
