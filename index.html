@@ -83,6 +83,10 @@ button:active{transform:scale(.97);transition-duration:.1s}
 #cam .ctl{position:absolute;top:8px;right:8px;display:flex;gap:6px}
 #cam .ctl button{background:#000000a8;color:#fff;border:0;border-radius:999px;padding:0 14px;min-height:44px;font-weight:600;font-size:.875rem}
 #camoff{display:none;margin-bottom:10px}
+.ci-card{display:flex;flex-direction:column;gap:12px}
+.ci-cnt{font-size:13px;color:var(--mut,#6b6b73)}.ci-cnt b{color:inherit;font-weight:700}
+.ci-hint{font-size:13px;min-height:1.3em;color:var(--mut,#6b6b73)}.ci-hint.ok{color:#1d8a4e}
+.ci-old{background:rgba(10,99,209,.08);border-radius:12px;padding:10px 12px;margin:8px 0}
 
 .it{display:flex;align-items:center;gap:8px;padding:11px 0;border-bottom:1px solid var(--line)}
 .it:last-child{border-bottom:0}
@@ -258,7 +262,7 @@ table.xl{border-collapse:separate;border-spacing:0;min-width:860px;font-size:.87
   <section id="s-venta" class="on">
     <div class="card">
       <div id="slot-venta"></div>
-      <button class="btn big tint ico" id="camoff"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>Encender escáner</button>
+      <button class="btn big tint ico" id="camoff"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>Escanear código</button>
       <div class="tools">
         <button class="btn tint ico" id="v-voz"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Dictar</button>
         <button class="btn sec ico" id="v-bus"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Buscar</button>
@@ -287,6 +291,10 @@ table.xl{border-collapse:separate;border-spacing:0;min-width:860px;font-size:.87
 
   <!-- INVENTARIO: INGRESO DE MERCADERÍA -->
   <section id="s-compra">
+    <div class="card ci-card">
+      <div><h2>Carga inicial</h2><p class="muted" style="margin:-6px 0 0">Para registrar toda la tienda de una vez: escanea, pon precio y cantidad, y sigue con el siguiente.</p></div>
+      <button class="btn tint" id="ci-open">Empezar carga</button>
+    </div>
     <div class="card">
       <h2>¿Llegó mercadería?</h2>
       <p class="muted" style="margin-top:-6px">Escanea cada producto y pon la cantidad que llegó. El stock de la tienda se actualiza solo.</p>
@@ -427,7 +435,7 @@ function confirmBox(msg,okTxt,onOk){
 }
 
 /* ---------- cámara / lector de códigos ---------- */
-const Cam={cand:'',candT:0,gen:0,stream:null,timer:null,cb:null,last:'',lastT:0,torch:false,denied:false,nat:null,wz:null,wzP:null,ocr:null,ocrP:null,ocrBusy:false,ocrLast:0,ocrPrev:'',busy:false,t0:0,n:0,cv:null};
+const Cam={want:false,cand:'',candT:0,gen:0,stream:null,timer:null,cb:null,last:'',lastT:0,torch:false,denied:false,nat:null,wz:null,wzP:null,ocr:null,ocrP:null,ocrBusy:false,ocrLast:0,ocrPrev:'',busy:false,t0:0,n:0,cv:null};
 const LIB={wz:'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/iife/ponyfill.js',ocr:'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js'};
 /* solo los tipos que se usan en productos de bodega: los demás (ITF, Codabar, UPC-E…) dan lecturas fantasma sobre barras normales */
 const FMT=['ean_13','ean_8','upc_a','code_128'];
@@ -517,10 +525,12 @@ async function ocrTry(v,g){
   try{const w=await ocrLoad();if(g!==Cam.gen||camPaused())return;
     const c=cropAim(v,.03,.94,.2,.62,1150,true),b=digitBand(c),{data}=await w.recognize(b||c);if(g!==Cam.gen||camPaused())return;
     const code=codeFromText(data.text);
-    if(code&&(prodByCode(code)||code===Cam.ocrPrev)){Cam.ocrPrev='';hit(code)}else Cam.ocrPrev=code;
+    if(code&&(prodByCode(code)||code===Cam.ocrPrev)){Cam.ocrPrev='';Cam.viaOcr=true;hit(code)}else Cam.ocrPrev=code;
   }catch(e){}finally{Cam.ocrLast=performance.now();Cam.ocrBusy=false}
 }
+const GONE_MS=1200;
 async function scanTick(v,g){
+  if(Cam.last&&camPaused())Cam.lastT=Date.now();
   if(Cam.busy||g!==Cam.gen||!Cam.stream||camPaused()||v.readyState<2||!v.videoWidth)return;
   Cam.busy=true;
   try{
@@ -528,7 +538,8 @@ async function scanTick(v,g){
     if(Cam.nat)code=pickCode(await Cam.nat.detect(Cam.n++%2?cropAim(v,.04,.92,.22,.56,1400):v));
     if(!code&&Cam.wz)code=pickCode(await Cam.wz.detect(cropAim(v,.04,.92,.22,.56,1400)));
     if(g!==Cam.gen)return;
-    if(code){
+    if(code&&code===Cam.last&&Date.now()-Cam.lastT<(Cam.lastWin||GONE_MS)){Cam.lastT=Date.now();Cam.t0=performance.now();Cam.cand=''}
+    else if(code){
       /* un código nuevo o sin dígito de control solo se acepta si sale igual dos veces seguidas */
       const now=performance.now();
       if(strongCode(code)||(code===Cam.cand&&now-Cam.candT<1500)){Cam.cand='';hit(code)}
@@ -544,8 +555,9 @@ async function scanTick(v,g){
 const camPaused=()=>modalOpen&&!$('#m').contains($('#cam'));
 function hit(c){
   c=normCode(c);if(!c)return;
-  const now=Date.now();if(c===Cam.last&&now-Cam.lastT<1800)return;
-  Cam.last=c;Cam.lastT=now;Cam.t0=performance.now();Cam.ocrPrev='';$('#cam .hint').textContent='Pon el código o sus números dentro del recuadro';beep();if(navigator.vibrate)navigator.vibrate(60);
+  /* el mismo producto no se vuelve a sumar mientras siga frente a la cámara: hay que sacarlo (o usar +) para agregar otro */
+  const now=Date.now();const win=Cam.lastWin||GONE_MS,ocr=Cam.viaOcr;Cam.viaOcr=false;if(c===Cam.last&&now-Cam.lastT<win){Cam.lastT=now;Cam.t0=performance.now();return}
+  Cam.last=c;Cam.lastT=now;Cam.lastWin=ocr?4000:GONE_MS;Cam.t0=performance.now();Cam.ocrPrev='';$('#cam .hint').textContent='Pon el código o sus números dentro del recuadro';beep();if(navigator.vibrate)navigator.vibrate(60);
   const b=$('#cam');b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),350);
   if(Cam.cb)Cam.cb(c);
 }
@@ -588,9 +600,9 @@ function syncCamBtns(){
   $('#camoff').style.display=tab==='venta'&&!inV?'flex':'none';
   $('#c-cam span').textContent=Cam.stream&&$('#slot-compra').contains($('#cam'))?'Cerrar cámara':'Escanear';
 }
-function autoCam(quiet=true){if(!Cam.denied)camStart('#slot-venta',c=>handleCode(c,'venta'),quiet)}
-$('#cam-x').onclick=camStop;
-$('#camoff').onclick=()=>{Cam.denied=false;autoCam(false)};
+function autoCam(quiet=true){if(!Cam.denied&&Cam.want)camStart('#slot-venta',c=>handleCode(c,'venta'),quiet)}
+$('#cam-x').onclick=()=>{if($('#slot-venta').contains($('#cam')))Cam.want=false;camStop()};
+$('#camoff').onclick=()=>{Cam.denied=false;Cam.want=true;autoCam(false)};
 $('#torch').onclick=async()=>{const tr=Cam.stream&&Cam.stream.getVideoTracks()[0];if(!tr)return;Cam.torch=!Cam.torch;try{await tr.applyConstraints({advanced:[{torch:Cam.torch}]})}catch(e){}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)camStop();else if(tab==='venta'&&!modalOpen&&!setupPending)autoCam()});
 
@@ -845,9 +857,118 @@ function listaModal(mode,auto){
   if(auto!==false)start();else setTimeout(()=>$('#vz-t')?.focus(),60);
 }
 
+/* ---------- nombre automático desde Open Food Facts (base abierta y gratuita de productos) ---------- */
+const offCache={};
+function offName(code){
+  if(!/^\d{8,14}$/.test(code))return Promise.resolve('');
+  if(code in offCache)return Promise.resolve(offCache[code]);
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),5000);
+  return fetch('https://world.openfoodfacts.org/api/v2/product/'+code+'.json?fields=product_name_es,product_name,brands,quantity',{signal:ctl.signal})
+    .then(r=>r.ok?r.json():null).then(j=>{
+      const p=j&&j.status===1&&j.product;if(!p)return offCache[code]='';
+      let n=String(p.product_name_es||p.product_name||'').trim();
+      const br=String(p.brands||'').split(',')[0].trim(),q=String(p.quantity||'').trim();
+      if(!n)return offCache[code]='';
+      if(br&&!norm(n).includes(norm(br)))n=n+' '+br;
+      if(q&&!norm(n).includes(norm(q)))n=n+' '+q;
+      return offCache[code]=n.replace(/\s+/g,' ').slice(0,60);
+    }).catch(()=>'').finally(()=>clearTimeout(to));
+}
+
+/* ---------- carga inicial: escanear → nombre → precio → cantidad → siguiente ---------- */
+let ci=null;
+function ciOpen(){ci={hist:[]};ciScan()}
+function ciTop(){
+  const n=Object.keys(D.prod).length;
+  return `<div class="wz-top"><b>Carga inicial</b><button id="ci-x">Terminar</button></div>
+    <div class="ci-cnt"><b>${n}</b> producto${n===1?'':'s'} en la tienda${ci.hist.length?` · ${ci.hist.length} en esta carga · <button class="link" id="ci-undo" style="padding:0">Deshacer el último</button>`:''}</div>`;
+}
+function ciBind(){
+  $('#ci-x').onclick=()=>{ci=null;closeModal();render()};
+  if($('#ci-undo'))$('#ci-undo').onclick=ciUndo;
+}
+function ciScan(){
+  if(!ci)return;
+  openModal(ciTop()+`<h3>Escanea el siguiente producto</h3>
+    <div id="slot-ci"></div>
+    <div class="row"><input id="ci-cm" placeholder="O escribe el código" inputmode="numeric"><button class="btn sec" id="ci-cmok">Usar</button></div>
+    <button class="link" id="ci-noc">Producto sin código (fruta, verdura, pan, a granel)</button>`);
+  ciBind();
+  camStart('#slot-ci',c=>ciCode(c));
+  /* el producto recién cargado puede seguir frente a la cámara: no volver a leerlo hasta que se retire */
+  if(ci.lastCode){Cam.last=ci.lastCode;Cam.lastT=Date.now();Cam.lastWin=GONE_MS}
+  $('#ci-cmok').onclick=()=>ciCode($('#ci-cm').value);
+  $('#ci-cm').onkeydown=e=>{if(e.key==='Enter')ciCode(e.target.value)};
+  $('#ci-noc').onclick=()=>{camStop();ciForm({c:'',u:'kg'})};
+}
+function ciCode(c){
+  c=normCode(c);if(!c||!ci)return;
+  ci.lastCode=c;camStop();
+  const p=prodByCode(c);
+  if(p)ciForm({old:p});else ciForm({c,u:'u'});
+}
+function ciForm(f){
+  ci.f=f;
+  const p=f.old;
+  if(p){
+    openModal(ciTop()+`<h3>Ya está registrado</h3>
+      <div class="ci-old"><b>${esc(p.n)}</b><div class="muted">Stock actual: ${Q(p.st,p.u)} · Precio ${S(p.pv)}</div></div>
+      <label for="ci-q">¿Cuántos más contaste? ${p.u==='kg'?'(kg)':'(unid.)'}</label>
+      <input class="bigin" id="ci-q" type="number" inputmode="decimal" step="${p.u==='kg'?'0.1':'1'}" placeholder="0" enterkeyhint="done">
+      <div class="acts"><button class="btn sec" id="ci-skip">Saltar</button><button class="btn" id="ci-ok">Sumar y seguir</button></div>`);
+    ciBind();
+    setTimeout(()=>$('#ci-q')?.focus(),60);
+    $('#ci-skip').onclick=ciScan;
+    const go=()=>{const q=r3($('#ci-q').value);if(!(q>0)){toast('Pon cuántos contaste');return}
+      p.st=r3(p.st+q);save();ci.hist.push({t:'add',c:p.c,q});toast(`${p.n}: ahora hay ${Q(p.st,p.u)}`);ciScan()};
+    $('#ci-ok').onclick=go;$('#ci-q').onkeydown=e=>{if(e.key==='Enter')go()};
+    return;
+  }
+  const kg=f.u==='kg';
+  openModal(ciTop()+`${f.c?`<div class="code ok" style="font-size:17px">${esc(f.c)}</div>`:'<div class="muted">Producto sin código</div>'}
+    <label for="ci-n">Nombre</label>
+    <input class="bigin" id="ci-n" value="${esc(f.n||'')}" placeholder="Ej. Inca Kola 500 ml" autocomplete="off" enterkeyhint="next">
+    <div class="ci-hint" id="ci-h">${f.c&&/^\d{8,14}$/.test(f.c)&&!f.n?'Buscando el nombre…':''}</div>
+    <div class="seg"><button data-u="u" class="${kg?'':'on'}">Por unidad</button><button data-u="kg" class="${kg?'on':''}">Por kilo</button></div>
+    <div class="grid2"><div><label for="ci-pv">Precio de venta ${kg?'del kilo':'c/u'} (S/)</label><input class="bigin" id="ci-pv" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="${esc(f.pv||'')}" enterkeyhint="next"></div>
+    <div><label for="ci-st">Cuántos hay ${kg?'(kg)':'(unid.)'}</label><input class="bigin" id="ci-st" type="number" inputmode="decimal" step="${kg?'0.1':'1'}" placeholder="0" value="${esc(f.st||'')}" enterkeyhint="next"></div></div>
+    <label for="ci-pc">Costo ${kg?'del kilo':'c/u'} (S/, opcional)</label><input class="bigin" id="ci-pc" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="${esc(f.pc||'')}" enterkeyhint="done">
+    <div class="acts"><button class="btn sec" id="ci-back">Cancelar</button><button class="btn" id="ci-ok">Guardar y seguir</button></div>`);
+  ciBind();
+  const rd=()=>{f.n=$('#ci-n').value.trim();f.pv=$('#ci-pv').value;f.st=$('#ci-st').value;f.pc=$('#ci-pc').value};
+  document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{rd();f.u=b.dataset.u;ciForm(f)});
+  $('#ci-back').onclick=ciScan;
+  const order=['ci-n','ci-pv','ci-st','ci-pc'];
+  order.forEach((id,i)=>{$('#'+id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(i<order.length-1)$('#'+order[i+1]).focus();else save1()}}});
+  const save1=()=>{rd();
+    if(!f.n){toast('Escribe el nombre');$('#ci-n').focus();return}
+    if(Object.values(D.prod).some(p=>norm(p.n)===norm(f.n))){toast('Ya existe un producto con ese nombre');return}
+    if(!(+f.pv>0)){toast('Pon el precio de venta');$('#ci-pv').focus();return}
+    const c=f.c||('P'+Date.now().toString(36).toUpperCase());
+    D.prod[c]={c,n:f.n,u:f.u,pc:r2(f.pc),pv:r2(f.pv),st:r3(f.st),mi:f.u==='kg'?2:3,pk:1,sc:!f.c};
+    D.pend=D.pend.filter(x=>x!==c);save();ci.hist.push({t:'new',c});toast(`${f.n} guardado`);ciScan()};
+  $('#ci-ok').onclick=save1;
+  setTimeout(()=>{const i=f.n?$('#ci-pv'):$('#ci-n');i&&i.isConnected&&i.focus()},60);
+  if(f.c&&!f.n&&/^\d{8,14}$/.test(f.c))offName(f.c).then(n=>{
+    if(!ci||ci.f!==f||!$('#ci-h'))return;
+    const i=$('#ci-n');
+    if(n&&!i.value.trim()){i.value=n;f.n=n;$('#ci-h').textContent='Nombre encontrado en Open Food Facts. Corrígelo si hace falta.';$('#ci-h').className='ci-hint ok';if(document.activeElement===i)$('#ci-pv').focus()}
+    else $('#ci-h').textContent=n?'':'No se encontró el nombre: escríbelo.';
+  });
+}
+function ciUndo(){
+  const h=ci&&ci.hist.pop();if(!h)return;
+  const p=D.prod[h.c];
+  if(h.t==='new'&&p){delete D.prod[h.c];toast(`Se quitó ${p.n}`)}
+  if(h.t==='add'&&p){p.st=r3(Math.max(0,p.st-h.q));toast(`${p.n}: vuelve a ${Q(p.st,p.u)}`)}
+  save();ciScan();
+}
+$('#ci-open').onclick=ciOpen;
+
 /* ---------- asistente: agregar producto ---------- */
 const STEPS=['Nombre','Código','Precio','Stock'];
-function wizard(o){wz={step:1,n:'',c:'',pc:'',pv:'',st:'',mi:'',u:'u',...o};drawWz()}
+function wizard(o){wz={step:1,n:'',c:'',pc:'',pv:'',st:'',mi:'',u:'u',...o};drawWz();
+  const w=wz;if(w.c&&!w.n)offName(w.c).then(n=>{if(n&&wz===w&&w.step===1&&$('#wz-n')&&!$('#wz-n').value.trim()){$('#wz-n').value=n;w.n=n;toast('Nombre encontrado en Open Food Facts')}})}
 function drawWz(){
   if(!wz)return;
   const s=wz.step,kg=wz.u==='kg';
