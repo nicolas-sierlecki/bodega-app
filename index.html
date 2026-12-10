@@ -563,7 +563,7 @@ function hit(c){
 }
 async function camStart(slot,cb,quiet){
   camStop();Cam.cb=cb;Cam.last='';const g=++Cam.gen;
-  const box=$('#cam'),v=$('#vid');$(slot).appendChild(box);box.classList.add('on');
+  const box=$('#cam'),v=$('#vid');$(slot).appendChild(box);box.classList.add('on');syncCamBtns();
   try{
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
     if(g!==Cam.gen){st.getTracks().forEach(t=>t.stop());return false}
@@ -596,6 +596,8 @@ function camStop(){
   syncCamBtns();
 }
 function syncCamBtns(){
+  const on=$('#cam').classList.contains('on');
+  document.querySelectorAll('.slot-on').forEach(b=>{const sl=$(b.dataset.for);b.style.display=sl&&!(on&&sl.contains($('#cam')))?'flex':'none'});
   const inV=$('#slot-venta').contains($('#cam'))&&$('#cam').classList.contains('on');
   $('#camoff').style.display=tab==='venta'&&!inV?'flex':'none';
   $('#c-cam span').textContent=Cam.stream&&$('#slot-compra').contains($('#cam'))?'Cerrar cámara':'Escanear';
@@ -891,9 +893,12 @@ function ciScan(){
   if(!ci)return;
   openModal(ciTop()+`<h3>Escanea el siguiente producto</h3>
     <div id="slot-ci"></div>
+    <button class="btn big tint ico slot-on" data-for="#slot-ci" id="ci-camon" style="display:none;margin-bottom:10px"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>Encender escáner</button>
     <div class="row"><input id="ci-cm" placeholder="O escribe el código" inputmode="numeric"><button class="btn sec" id="ci-cmok">Usar</button></div>
     <button class="link" id="ci-noc">Producto sin código (fruta, verdura, pan, a granel)</button>`);
   ciBind();
+  const ciCam=()=>{Cam.denied=false;camStart('#slot-ci',c=>ciCode(c),false)};
+  $('#ci-camon').onclick=ciCam;
   camStart('#slot-ci',c=>ciCode(c));
   /* el producto recién cargado puede seguir frente a la cámara: no volver a leerlo hasta que se retire */
   if(ci.lastCode){Cam.last=ci.lastCode;Cam.lastT=Date.now();Cam.lastWin=GONE_MS}
@@ -978,7 +983,7 @@ function drawWz(){
   if(s===2){
     h+=`<h3>Escanea el código de barras de <span style="color:var(--pri)">${esc(wz.n)}</span></h3>`;
     if(wz.lock)h+=`<div class="code ok">${esc(wz.c)}</div><p class="muted">Código ya escaneado.</p>`;
-    else h+=`<div id="slot-wz"></div><div id="wz-code" class="code ${wz.c?'ok':''}">${wz.c?esc(wz.c):'Esperando código…'}</div><div id="wz-err" class="low" style="min-height:1.4em"></div>
+    else h+=`<div id="slot-wz"></div><button class="btn big tint ico slot-on" data-for="#slot-wz" id="wz-camon" style="display:none;margin-bottom:10px"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>Encender escáner</button><div id="wz-code" class="code ${wz.c?'ok':''}">${wz.c?esc(wz.c):'Esperando código…'}</div><div id="wz-err" class="low" style="min-height:1.4em"></div>
       <div class="row"><input id="wz-cm" placeholder="O escribe el código" inputmode="numeric"><button class="btn sec" id="wz-cmok">Usar</button></div>
       <button class="link" id="wz-noc">No tiene código (frutas, verduras, pan, a granel)</button>`;
   }
@@ -1000,6 +1005,7 @@ function drawWz(){
   if($('#wz-next'))$('#wz-next').onclick=nextWz;
   if(s===1){const i=$('#wz-n');setTimeout(()=>i.isConnected&&i.focus(),60);i.onkeydown=e=>{if(e.key==='Enter')nextWz()}}
   if(s===2&&!wz.lock){
+    $('#wz-camon').onclick=()=>{Cam.denied=false;camStart('#slot-wz',c=>setWzCode(c),false)};
     camStart('#slot-wz',c=>setWzCode(c));
     $('#wz-cmok').onclick=()=>setWzCode($('#wz-cm').value);
     $('#wz-cm').onkeydown=e=>{if(e.key==='Enter')setWzCode(e.target.value)};
